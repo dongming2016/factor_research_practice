@@ -78,7 +78,7 @@ class NAVDataLoader(BaseDataLoader, DateFilterMixin):
     基金净值加载器：
     混入 DateFilterMixin 进行非开市日剔除
     """
-    def load(self, file_name: str = "fund_nav.parquet") -> pl.DataFrame:
+    def load(self, file_name: str = "fund_nav.parquet", **kwargs) -> pl.DataFrame:
         raw_df = pl.read_parquet(self.data_dir / file_name)
         # 调用 DateFilterMixin 混入的方法
         filtered_df = self.filter_trading_days(raw_df)
