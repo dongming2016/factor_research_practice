@@ -51,7 +51,7 @@ class TimeSeriesValuation(BaseValuationGenerator):
 if __name__ == '__main__':
     # from specs import METRIC_REGISTRY
     from data_loaders.loaders import ValuationDataLoader
-    tsv = TimeSeriesValuation(catalog = MetricCatalog().with_custom(['pe_ttm', 'ps_ttm', 'pcf_ttm', 'pb']), start_date = date(2010, 1, 1))
+    tsv = TimeSeriesValuation(start_date = date(2010, 1, 1))
     # df = pl.read_parquet('../../../datas/valuation_base.parquet')
     # df = df.rename({'pe_ttm': 'pe', 'ps_ttm': 'ps', 'pcf_ttm': 'pcf', 'pb_ttm': 'pb'})
     df = ValuationDataLoader('../../../datas').load()
