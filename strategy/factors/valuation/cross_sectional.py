@@ -9,6 +9,8 @@ class CrossSectionalValuationGenerator(BaseValuationGenerator):
     截面相对低估因子：
     纯粹聚焦于横向指标的倒数清洗（1/PE， 1/PB， 1/PS， 1/PCF 等） 与股息率直通
     '''
+    factor_family = 'valuation'
+
     @staticmethod
     def expr_reciprocal(
             col_name: str,
@@ -38,7 +40,7 @@ class CrossSectionalValuationGenerator(BaseValuationGenerator):
             fill_val: float = 0.0
     ):
         '''非倒数类指标直通算子，负责空值安全填充'''
-        return pl.col(col_name).fill(fill_val).alias(alias_name)
+        return pl.col(col_name).fill_null(fill_val).alias(alias_name)
 
     # ================ 2. 规则驱动与按需路由 ================
     # 使用元数据配置驱动
@@ -47,7 +49,7 @@ class CrossSectionalValuationGenerator(BaseValuationGenerator):
         'bp_ratio': ('pb', 'reciprocal'),
         'sp_ratio': ('ps_ttm', 'reciprocal'),
         'cfp_ratio': ('pcf_ttm', 'reciprocal'),
-        'dividend_yield': ('dividend_yield_ratio', 'passthrough')
+        'dividend_yield': ('dividend_ttm', 'passthrough')
     }
 
     def __init__(self, selected_factors: Optional[List[str]] = None):
@@ -72,3 +74,9 @@ class CrossSectionalValuationGenerator(BaseValuationGenerator):
         ]
 
         return df.with_columns(exprs_to_run)
+
+if __name__ == '__main__':
+    from data_loaders.loaders import ValuationDataLoader
+    df = ValuationDataLoader('../../../datas').load(start_date='2010-01-01')
+    cvg = CrossSectionalValuationGenerator()
+    result = cvg.generate(df)
