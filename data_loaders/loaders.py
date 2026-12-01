@@ -103,9 +103,9 @@ class ValuationDataLoader(BaseDataLoader, DateFilterMixin):
 
     def _scan_filtered(self, file_name: str, s_dt, e_dt) -> pl.LazyFrame:
         lf = pl.scan_parquet(self.data_dir / file_name)
-        if s_dt:
+        if s_dt is not None:
             lf = lf.filter(pl.col("date") >= s_dt)
-        if e_dt:
+        if e_dt is not None:
             lf = lf.filter(pl.col("date") <= e_dt)
         return lf
 
