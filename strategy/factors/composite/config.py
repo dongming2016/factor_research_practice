@@ -20,6 +20,7 @@ class CompositeFactorSpec:
     gate_factor: Optional[str] = None # 门控因子
     gate_threshold: float = -0.5
     interaction_threshold: float = 0.3
+    interaction_alpha: float = 0.35 # 交互共振项系数： anchor * (1 + alpha * tanh(gate))
     preprocess_before_combine: bool = True # 是否对子因子先做预处理
     standardize_output: bool = True # 输出复合因子是否最终截面 Z-score
 
