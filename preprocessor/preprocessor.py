@@ -123,7 +123,7 @@ class FactorPreprocessor:
     @staticmethod
     def standardize_zscore(
             df: pl.DataFrame,
-            factor_col: str,
+            factor_col: Union[str, Sequence[str]],
             group_col: str = 'date',
             epsilon: float = 1e-8,
     ) -> pl.DataFrame:
@@ -256,7 +256,7 @@ class FactorPreprocessor:
     @staticmethod
     def process_pipeline(
             df: pl.DataFrame,
-            factor_col: str,
+            factor_col: Union[str, Sequence[str]],
             group_col: str = 'date',
             tradable_filter_col: Optional[str] = 'is_tradable',
             fillna_method: FillMethod = 'none',
