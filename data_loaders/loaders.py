@@ -114,7 +114,7 @@ class ValuationDataLoader(BaseDataLoader, DateFilterMixin):
             start_date: Optional[str] = None,
             end_date: Optional[str] = None,
             base_file: str = "valuation_base.parquet",
-            industry_file: str = "meta_daily.parquet",
+            meta_file: Optional[str] = None,
             suspend_file: Optional[str] = None,
             restruct_file: Optional[str] = None,
             mask_suspend: bool = True,
@@ -124,8 +124,8 @@ class ValuationDataLoader(BaseDataLoader, DateFilterMixin):
 
         q = self._scan_filtered(base_file, s_dt, e_dt)
 
-        if industry_file and (self.data_dir / industry_file).exists():
-            ind_lf = self._scan_filtered(industry_file, s_dt, e_dt)
+        if meta_file and (self.data_dir / meta_file).exists():
+            ind_lf = self._scan_filtered(meta_file, s_dt, e_dt)
             q = q.join(ind_lf, on = ['sec_id', 'date'], how = 'left')
 
         if suspend_file and (self.data_dir / suspend_file).exists():
@@ -168,5 +168,5 @@ class ValuationDataLoader(BaseDataLoader, DateFilterMixin):
 
 if __name__ == '__main__':
     val_data_loader = ValuationDataLoader()
-    val_datas = val_data_loader.load(start_date = '2015-01-01')
+    val_datas = val_data_loader.load(start_date = '2015-01-01', meta_file='meta_daily.parquet')
 
