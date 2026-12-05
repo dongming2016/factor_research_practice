@@ -6,21 +6,27 @@ data_loaders.IndustryDailyBuilder
 '''
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime, time, timedelta
+from decimal import Decimal
 from pathlib import Path
-from typing import Union, Mapping, Optional
+from typing import Union, Mapping, Optional, Any
 import os
 import polars as pl
+from numpy import ndarray
+from polars import DataFrame
 
 from data_loaders.mixins import CalendarAwareMixin
 
-class IndustryDailyBuilder(CalendarAwareMixin):
+class MetaDailyBuilder(CalendarAwareMixin):
     DEFAULT_COL_MAPPING = {
         'S_INFO_WINDCODE': 'sec_id',
         'SW_IND_CODE': 'industry',
         'INDUSTRIESNAME': 'industry_name',
         'ENTRY_DT': 'start_date',
         'REMOVE_DT': 'end_date',
+        'S_VAL_MV': 'total_mv',
+        'S_DQ_MV': 'circ_mv',
+        'TRADE_DT': 'date'
     }
 
     def __init__(self, col_mapping: Optional[Mapping[str, str]] = None) -> None:
@@ -48,25 +54,14 @@ class IndustryDailyBuilder(CalendarAwareMixin):
             .alias(col_name)
         )
 
-    def build_daily_panel(self,
-                          interval_source: Union[str, Path],
-                          start_date: Optional[date] = None,
-                          end_date: Optional[date] = None,
-                          end_inclusive: bool = True,) -> pl.DataFrame:
-        cal_df = self.calendar.df.select('date')
-        if start_date:
-            cal_df = cal_df.filter(pl.col('date') >= start_date)
-        if end_date:
-            cal_df = cal_df.filter(pl.col('date') <= end_date)
-
-        max_cal_date = cal_df['date'].max()
-        min_cal_date = cal_df['date'].min()
-        if max_cal_date is None or min_cal_date is None:
-            raise ValueError('指定区间内无有效交易日，请检查交易日历初始化范围')
-
-        raw_df = self._to_polars(interval_source)
+    def build_industry_daily_panel(self,
+                                   interval_source: Union[str, Path],
+                                   start_date: Optional[date] = None,
+                                   end_date: Optional[date] = None,
+                                   end_inclusive: bool = True, ) -> pl.DataFrame:
+        cal_df, max_cal_date, min_cal_date, industry_df = self._load_data(end_date, interval_source, start_date)
         clean_intervals = (
-            raw_df.with_columns(
+            industry_df.with_columns(
                 pl.col('sec_id').cast(pl.String),
                 pl.col('industry').cast(pl.String),
                 pl.col('industry_name').cast(pl.String),
@@ -96,25 +91,69 @@ class IndustryDailyBuilder(CalendarAwareMixin):
 
         return daily_df
 
+    def _load_data(self, end_date: date | None, interval_source: str | Path, start_date: date | None) -> tuple[
+        DataFrame, date | time | datetime | timedelta | str | bool | bytes | ndarray[Any, Any] |
+                   list[Any] | None, int | float | Decimal | date | time | datetime | timedelta | str | bool | bytes |
+                   ndarray[Any, Any] | list[Any] | None, DataFrame]:
+        cal_df = self.calendar.df.select('date')
+        if start_date:
+            cal_df = cal_df.filter(pl.col('date') >= start_date)
+        if end_date:
+            cal_df = cal_df.filter(pl.col('date') <= end_date)
+
+        max_cal_date = cal_df['date'].max()
+        min_cal_date = cal_df['date'].min()
+        if max_cal_date is None or min_cal_date is None:
+            raise ValueError('指定区间内无有效交易日，请检查交易日历初始化范围')
+
+        raw_df = self._to_polars(interval_source)
+        return cal_df, max_cal_date, min_cal_date, raw_df
+
+    def build_mv_daily_panel(self,
+                             interval_source: Union[str, Path],
+                             start_date: Optional[date] = None,
+                             end_date: Optional[date] = None,
+                             ):
+        cal_df, max_cal_date, min_cal_date, mv_df = self._load_data(end_date, interval_source, start_date)
+        mv_df = mv_df.with_columns(self._parse_date('date'))
+
+        mv_daily_df = (
+            mv_df.join(cal_df, on=['date'], how='inner')
+            .sort(['sec_id', 'date'])
+            .unique(['sec_id', 'date'], keep='last')
+            .select('sec_id', 'date', 'total_mv', 'circ_mv')
+            .sort(['sec_id', 'date'])
+        )
+
+        return mv_daily_df
+
     def build_and_save(self,
-                       interval_source: Union[str, Path],
-                       output_path: Union[str, Path] = '../datas/industry_daily.parquet',
+                       industry_source: Union[str, Path],
+                       mv_source: Union[str, Path],
+                       output_path: Union[str, Path] = '../datas/meta_daily.parquet',
                        start_date: Optional[date] = None,
                        end_date: Optional[date] = None,
                        end_inclusive: bool = True
                        ) -> Path:
-        daily_df = self.build_daily_panel(interval_source, start_date, end_date, end_inclusive)
+        industry_daily_df = self.build_industry_daily_panel(industry_source, start_date, end_date, end_inclusive)
+        mv_daily_df = self.build_mv_daily_panel(mv_source, start_date, end_date)
+        final_df = (
+            industry_daily_df.join(mv_daily_df, on=['sec_id', 'date'], how='inner')
+        )
         out = Path(output_path)
         out.parent.mkdir(parents=True, exist_ok=True)
         tmp_path = out.with_suffix(f'{out.suffix}.tmp')
 
-        daily_df.write_parquet(tmp_path, compression='zstd', statistics=True)
+        final_df.write_parquet(tmp_path, compression='zstd', statistics=True)
         os.replace(tmp_path, out)
 
         return out
 
 if __name__ == '__main__':
-    industry_daily_builder = IndustryDailyBuilder()
+    industry_daily_builder = MetaDailyBuilder()
     out_path = industry_daily_builder.build_and_save(
-        interval_source='../origin_datas/A_industry.csv'
+        industry_source='../origin_datas/A_industry.csv',
+        mv_source='../origin_datas/wind_pepb.csv',
+        start_date=date(2012, 1, 1),
     )
+    out_df = pl.read_parquet(out_path)

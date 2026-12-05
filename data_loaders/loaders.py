@@ -7,7 +7,7 @@ from abc import ABC, abstractmethod
 from pathlib import Path
 from typing import Optional, Union, List
 import polars as pl
-from .mixins import GridAlignmentMixin, AsOfAlignmentMixin, DateFilterMixin
+from data_loaders.mixins import GridAlignmentMixin, AsOfAlignmentMixin, DateFilterMixin
 
 
 class BaseDataLoader(ABC):
@@ -114,7 +114,7 @@ class ValuationDataLoader(BaseDataLoader, DateFilterMixin):
             start_date: Optional[str] = None,
             end_date: Optional[str] = None,
             base_file: str = "valuation_base.parquet",
-            industry_file: str = "industry_daily.parquet",
+            industry_file: str = "meta_daily.parquet",
             suspend_file: Optional[str] = None,
             restruct_file: Optional[str] = None,
             mask_suspend: bool = True,
@@ -168,5 +168,5 @@ class ValuationDataLoader(BaseDataLoader, DateFilterMixin):
 
 if __name__ == '__main__':
     val_data_loader = ValuationDataLoader()
-    val_datas = val_data_loader.load()
+    val_datas = val_data_loader.load(start_date = '2015-01-01')
 
