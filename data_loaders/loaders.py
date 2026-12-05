@@ -109,12 +109,24 @@ class ValuationDataLoader(BaseDataLoader, DateFilterMixin):
             lf = lf.filter(pl.col("date") <= e_dt)
         return lf
 
+    def _scan_fundamental_filtered(self, file_name: str, s_dt, e_dt) -> pl.LazyFrame:
+        lf = pl.scan_parquet(self.data_dir / file_name)
+        lf = lf.with_columns(
+            pl.col("notice_date").cast(pl.Date)
+        )
+        if s_dt is not None:
+            lf = lf.filter(pl.col("notice_date") >= s_dt)
+        if e_dt is not None:
+            lf = lf.filter(pl.col("notice_date") <= e_dt)
+        return lf
+
     def load(
             self,
             start_date: Optional[str] = None,
             end_date: Optional[str] = None,
             base_file: str = "valuation_base.parquet",
             meta_file: Optional[str] = None,
+            fundamental_file: str = None,
             suspend_file: Optional[str] = None,
             restruct_file: Optional[str] = None,
             mask_suspend: bool = True,
@@ -125,8 +137,13 @@ class ValuationDataLoader(BaseDataLoader, DateFilterMixin):
         q = self._scan_filtered(base_file, s_dt, e_dt)
 
         if meta_file and (self.data_dir / meta_file).exists():
-            ind_lf = self._scan_filtered(meta_file, s_dt, e_dt)
-            q = q.join(ind_lf, on = ['sec_id', 'date'], how = 'left')
+            meta_lf = self._scan_filtered(meta_file, s_dt, e_dt)
+            q = q.join(meta_lf, on = ['sec_id', 'date'], how = 'left')
+
+        if fundamental_file and (self.data_dir / fundamental_file).exists():
+            fundamental_lf = self._scan_fundamental_filtered(fundamental_file, s_dt, e_dt)
+            q = (q.sort(['sec_id', 'date'])
+                 .join_asof(fundamental_lf, left_on = 'date', right_on= 'notice_date', by = 'sec_id', strategy='backward'))
 
         if suspend_file and (self.data_dir / suspend_file).exists():
             susp_lf = self._scan_filtered(suspend_file, s_dt, e_dt)
@@ -168,5 +185,5 @@ class ValuationDataLoader(BaseDataLoader, DateFilterMixin):
 
 if __name__ == '__main__':
     val_data_loader = ValuationDataLoader()
-    val_datas = val_data_loader.load(start_date = '2015-01-01', meta_file='meta_daily.parquet')
+    val_datas = val_data_loader.load(start_date = '2015-01-01', meta_file='meta_daily.parquet', fundamental_file='financial_base.parquet')
 
