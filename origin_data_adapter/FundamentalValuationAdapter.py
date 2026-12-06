@@ -6,6 +6,7 @@ from typing import Mapping, Optional, Union, List, Iterable
 import os
 import pandas as pd
 import polars as pl
+from utils.FileUtils import FileUtils
 
 
 from data_loaders.trading_calendar import TradingCalendar
@@ -142,12 +143,7 @@ class FundamentalValuationAdapter:
             panel_df: pl.DataFrame,
             output_path: Union[str, Path],
             compression: str = 'zstd') -> Path:
-        out = Path(output_path)
-        out.parent.mkdir(parents=True, exist_ok=True)
-        tmp_path = out.with_suffix(f'{out.suffix}.tmp')
-        panel_df.write_parquet(tmp_path, compression=compression, statistics=True)
-        os.replace(tmp_path, out)
-        return out
+        return FileUtils.save(panel_df, output_path, compression)
 
     def save_value_df(
             self,
