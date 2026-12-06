@@ -1,10 +1,12 @@
 from typing import List,Optional
+from unittest import result
+
 import polars as pl
 # import polars_ols as opt
 import numpy as np
 
 from strategy.factors.registry import FactorRegistry
-from .base import BaseValuationGenerator
+from strategy.factors.valuation.base import BaseValuationGenerator
 from strategy.factors.valuation.config import ValuationBusConfig, MetricCatalog
 from strategy.factors.valuation.utils import build_valuation_feature_bus
 
@@ -22,7 +24,7 @@ class PbROEMispricingGenerator(BaseValuationGenerator):
     def __init__(
             self,
             bus_config: ValuationBusConfig = ValuationBusConfig(),
-            anchor_metric_key: str = 'ts_pe',
+            anchor_metric_key: str = 'pe_ttm',
             pb_col: str = 'pb',
             roe_col: str = 'roe',
             mkt_cap_col: str = 'total_mv',
@@ -51,8 +53,7 @@ class PbROEMispricingGenerator(BaseValuationGenerator):
             config=self.bus_config
         )
 
-        print(bus_df)
-        anchor_col = f'{self.anchor_metric_key}_anchor'
+        anchor_col = f'{self.anchor_metric_key}'
         if anchor_col not in bus_df.columns:
             raise ValueError(f'特征总线未能生成"{anchor_col}", 请检查输入数据是否包含对应原始估值字段。')
 
@@ -158,4 +159,21 @@ class PbROEMispricingGenerator(BaseValuationGenerator):
         #     )
         #     .select([sec_col, date_col, 'mispricing_pb_roe_score'])
         # )
+
+if __name__ == '__main__':
+    from strategy.factors.valuation.config import MetricCatalog, PanelSchema, ValuationBusConfig
+
+    bus_cfg = ValuationBusConfig(
+        half_life_days=30,
+        burn_in_days=10,
+        min_periods=8,
+        schema=PanelSchema(),
+    )
+    mispricing_gen = PbROEMispricingGenerator(bus_config=bus_cfg, n_pe_tiers=3)
+    from data_loaders.loaders import ValuationDataLoader
+    FIN_STORE_PATH = '../datas/financial_base.parquet'
+    df = ValuationDataLoader('../../../datas').load(start_date='2016-01-01', meta_file='meta_daily.parquet', fundamental_file='financial_base.parquet')
+
+    result = mispricing_gen.generate(df)
+
 
