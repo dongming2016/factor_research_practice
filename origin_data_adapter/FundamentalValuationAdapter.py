@@ -24,6 +24,11 @@ class FundamentalValuationAdapter:
         'ps_ratio_ttm': 'ps_ttm',
         'pcf_ratio_ttm': 'pcf_ttm',
         'dividend_yield_ttm': 'dividend_ttm',
+        'S_INFO_WINDCODE': 'sec_id',
+        'ANN_DT': 'notice_date',
+        'REPORT_PERIOD': 'report_period',
+        'S_FA_ROA_TTM': 'roa',
+        'S_FA_ROE_TTM': 'roe'
     }
 
     KNOWN_METRIC_COLS: tuple[str, ...] = (
@@ -112,21 +117,25 @@ class FundamentalValuationAdapter:
         return self.enforce_contract(base_df)
 
     # 阶段 2: 添加财报指标
-    @staticmethod
     def build_fin_df(
-            # self,
+            self,
             fin_source: Union[str, Path],
-            disclosure_source: Union[str, Path]
+            start_date: date = date(2015, 1, 1),
     ) -> pl.DataFrame:
-        fin_panel = pd.read_pickle(fin_source)
-        disclosure_panel = pd.read_pickle(disclosure_source)['panel']
-        fin_panel_2 = fin_panel.stack().dropna().reset_index().rename(columns={'level_1': 'sec_id', 0: 'roe', 'date': 'notice_date'})
-        disclosure_panel_2 = disclosure_panel.stack().dropna().reset_index().rename(columns={'wind': 'sec_id', 'level_1': 'report_period', 0: 'notice_date'})
-        fin_panel_2.notice_date = pd.to_datetime(fin_panel_2.notice_date)
-        disclosure_panel_2.notice_date = pd.to_datetime(disclosure_panel_2.notice_date)
-        merged_fin_panel = fin_panel_2.merge(disclosure_panel_2, on=['sec_id', 'notice_date'], how='inner')
+        fin_panel = pd.read_csv(fin_source)
+        fin_panel.rename(columns=self.DEFAULT_COL_MAPPING, inplace=True)
+        fin_panel.dropna(subset=['notice_date'], inplace=True)
+        fin_panel.notice_date = pd.to_datetime(fin_panel.notice_date.astype(int).astype(str))
+        fin_panel.report_period = pd.to_datetime(fin_panel.report_period.astype(int).astype(str))
+        fin_panel = fin_panel[fin_panel.notice_date >= pd.to_datetime(start_date)]
+        fin_panel.sort_values(by=['sec_id', 'notice_date', 'report_period'], inplace=True)
+        fin_panel.drop_duplicates(subset=['sec_id', 'notice_date'], keep='last', inplace=True)
+        fin_panel.drop(columns=['Unnamed: 0', 'STATEMENT_TYPE', 'dt', '股票类型'], inplace=True)
 
-        return pl.from_pandas(merged_fin_panel)
+        result =  pl.from_pandas(fin_panel)
+        result = result.with_columns([pl.col('notice_date').cast(pl.Date), pl.col('report_period').cast(pl.Date)])
+
+        return result
 
     @staticmethod
     def save(
@@ -157,7 +166,7 @@ if __name__ == '__main__':
         valuation_source= '../origin_datas/value_valuation_panel.plk',
     )
     adapter.save_value_df(base_df, STORE_PATH)
-    fin_pit_df = adapter.build_fin_df('../origin_datas/roe_ttm.plk', '../origin_datas/_ckpt_ashare_regular_report_actual_dd.pkl')
+    fin_pit_df = adapter.build_fin_df('../origin_datas/wind_A_roe_ttm.csv')
     FIN_STORE_PATH = '../datas/financial_base.parquet'
 
     adapter.save(fin_pit_df, FIN_STORE_PATH)
