@@ -14,7 +14,6 @@ from dataclasses import dataclass, field
 from typing import List, Dict, Optional, Set, Tuple, Union, Callable
 import numpy as np
 import polars as pl
-from pyarrow.compute import fill_null
 
 from strategy.factors.composite.config import CompositeCatalog, CompositeFactorSpec
 from strategy.factors.composite.resolver import CompositeExecutionPlan, CompositeSpecResolver
@@ -75,7 +74,7 @@ def _build_fixed(
         norm_w = np.full(len(sub_list), 1 / len(sub_list))
 
     expr = pl.sum_horizontal(
-        pl.col(ctx.col_map[c]) * fill_null(0.0) * float(w)
+        pl.col(ctx.col_map[c]).fill_null(0.0) * float(w)
         for c, w in zip(sub_list, norm_w)
     ).alias(spec.name)
     df = df.with_columns(expr)
@@ -177,7 +176,7 @@ def _build_rolling_icir(
     dates = ic_df['date'].to_list()
     ic_mat = ic_df.select(std_cols)
     n_days = len(dates)
-    weights_mat = np.full((n_days, k), 1.0 / n_days, dtype=np.float64)
+    weights_mat = np.full((n_days, k), 1.0 / k, dtype=np.float64)
 
     lag = spec.forward_days
     win = spec.ic_window
@@ -191,7 +190,7 @@ def _build_rolling_icir(
             ages = np.arange(len(hist_ic) - 1, -1, -1, dtype=np.float64)
             decay = np.power(0.5, ages / spec.ic_halflife)
             decay /= np.sum(decay)
-            ic_mean = np.nansum(hist_ic * decay[:, None], axis=1)
+            ic_mean = np.nansum(hist_ic * decay[:, None], axis=0)
             ic_var = np.nansum(decay[:, None] * (hist_ic - ic_mean) ** 2, axis=0)
             ic_std = np.sqrt(np.maximum(ic_var, 1e-8))
         else:
@@ -234,6 +233,7 @@ class CompositeFactorBuilder:
             industry_col: Optional[str] = 'industry',
             market_cap_col: Optional[str] = 'total_mv',
             tradable_col: Optional[str] = 'is_tradable',
+            custom_strategies: Optional[Dict[str, CompositeOpFn]] = None,
     ):
         self.plan = plan
         self.fillna_method = fillna_method
@@ -241,6 +241,11 @@ class CompositeFactorBuilder:
         self.industry_col = industry_col
         self.market_cap_col = market_cap_col
         self.tradable_col = tradable_col
+
+        self.strategies : Dict[str, CompositeOpFn] = {
+            **_COMPOSITE_MODE_REGISTRY,
+            **(custom_strategies or {})
+        }
 
     def _prepare_inputs(
             self,
@@ -311,20 +316,21 @@ class CompositeFactorBuilder:
         weight_histories: Dict[str, pl.DataFrame] = {}
 
         for spec in self.plan.ordered_specs:
+            strategy_fn = self.strategies.get(spec.mode)
+            if strategy_fn is None:
+                raise  ValueError(
+                    f'不支持的复合模式： "{spec.mode}"，当前已注册模式： "{list(self.strategies.keys())}"'
+                )
+
             work_df, col_map = self._prepare_inputs(work_df, spec, generated,)
 
-            if spec.mode == 'fixed':
-                work_df = self._build_fixed(work_df, spec, col_map)
-            elif spec.mode == 'interactive':
-                work_df = self._build_interaction(work_df, spec, col_map)
-            elif spec.mode == 'rolling_icir':
-                ext_w = external_weights_map.get(spec.name) if external_weights_map else None
-                work_df, w_df = self._build_rolling_icir(work_df, spec, col_map, forward_ret_col=forward_ret_col, external_weights=ext_w)
-                if w_df is not None:
-                    weight_histories[spec.name] = w_df
-            else:
-                raise ValueError(f'不支持的复合模式：{spec.mode}')
-
+            ctx = StepContext(
+                col_map = col_map,
+                forward_ret_col = forward_ret_col,
+                external_weights_map = external_weights_map,
+                weight_histories = weight_histories
+            )
+            work_df = strategy_fn(work_df, ctx)
             generated.add(spec.name)
 
         if not keep_intermediate_std:
@@ -337,3 +343,4 @@ class CompositeFactorBuilder:
                 work_df = work_df.drop(std_to_drop)
 
         return work_df, weight_histories
+
