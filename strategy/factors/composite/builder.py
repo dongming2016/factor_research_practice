@@ -19,6 +19,7 @@ from strategy.factors.composite.config import CompositeCatalog, CompositeFactorS
 from strategy.factors.composite.resolver import CompositeExecutionPlan, CompositeSpecResolver
 from preprocessor.preprocessor import FactorPreprocessor, FillMethod
 
+@dataclass
 class StepContext:
     '''单步执行制毒上下文：封装当前节点的输入映射与运行期环境'''
     col_map: Dict[str, str]
@@ -323,14 +324,14 @@ class CompositeFactorBuilder:
                 )
 
             work_df, col_map = self._prepare_inputs(work_df, spec, generated,)
-
+            print(work_df)
             ctx = StepContext(
                 col_map = col_map,
                 forward_ret_col = forward_ret_col,
-                external_weights_map = external_weights_map,
+                external_weights = external_weights_map,
                 weight_histories = weight_histories
             )
-            work_df = strategy_fn(work_df, ctx)
+            work_df = strategy_fn(work_df, spec, ctx)
             generated.add(spec.name)
 
         if not keep_intermediate_std:
