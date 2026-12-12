@@ -3,7 +3,7 @@ from datetime import date
 import polars as pl
 
 from strategy.factors.registry import FactorRegistry
-from base import BaseValuationGenerator
+from strategy.factors.valuation.base import BaseValuationGenerator
 from strategy.factors.valuation.config import MetricCatalog, ValuationBusConfig
 from strategy.factors.valuation.utils import build_valuation_feature_bus
 from typing import Optional
@@ -15,7 +15,7 @@ class TimeSeriesValuation(BaseValuationGenerator):
 
     def __init__(
             self,
-            catalog: MetricCatalog = MetricCatalog(),
+            catalog: MetricCatalog = MetricCatalog().from_list(['pe_ttm', 'pb', 'ps_ttm', 'pcf_ttm'], {}),
             bus_config: ValuationBusConfig = ValuationBusConfig(),
             start_date: Optional[date] = None,
     ):
@@ -29,10 +29,16 @@ class TimeSeriesValuation(BaseValuationGenerator):
         :param df:
         :return:
         '''
-        # 1. 接入统一特征总线
-        if self.start_date:
-            df = df.filter(pl.col('date') >= self.start_date)
-        bus_df = build_valuation_feature_bus(df = df, catalog = self.catalog, config = self.bus_config)
+
+        schema = self.bus_config.schema
+        date_col = schema.date_col
+        sec_col = schema.sec_id_col
+
+        work_df = df.with_columns(pl.selectors.datetime().cast(pl.Date))
+
+        if self.start_date is not None:
+            work_df = work_df.filter(pl.col('date') >= self.start_date)
+        bus_df = build_valuation_feature_bus(df = work_df, catalog = self.catalog, config = self.bus_config)
 
         # 2. 提取目标时序
         score_cols = [
@@ -42,10 +48,8 @@ class TimeSeriesValuation(BaseValuationGenerator):
         ]
 
         # 3. 严格收敛瘦表
-        schema = self.bus_config.schema
-
         if not keep_tmp:
-            return bus_df.select([schema.sec_id_col, schema.date_col] + score_cols)
+            return bus_df.select([sec_col, date_col] + score_cols)
         return bus_df
 
 if __name__ == '__main__':
@@ -56,3 +60,8 @@ if __name__ == '__main__':
     # df = df.rename({'pe_ttm': 'pe', 'ps_ttm': 'ps', 'pcf_ttm': 'pcf', 'pb_ttm': 'pb'})
     df = ValuationDataLoader('../../../datas').load()
     result = tsv.generate(df, keep_tmp=True)
+    result = result.rename({'pe_ttm_ts_alpha_zscore': 'ep_ts_alpha_zscore',
+                            'pb_ts_alpha_zscore': 'bp_ts_alpha_zscore',
+                            'ps_ttm_ts_alpha_zscore': 'sp_ts_alpha_zscore',
+                            'pcf_ttm_ts_alpha_zscore': 'cfp_ts_alpha_zscore'})
+    result.write_parquet('../../datas/factors/ts.parquet')
