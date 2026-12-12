@@ -97,6 +97,8 @@ class FactorPreprocessor:
         :return:
         '''
         cols = FactorPreprocessor._normalize_cols(factor_col)
+        df = FactorPreprocessor.clean_cols(cols, df)
+
         exprs = []
         for col in cols:
             # 1.计算截面中位数
@@ -139,17 +141,43 @@ class FactorPreprocessor:
         '''
         cols = FactorPreprocessor._normalize_cols(factor_col)
         exprs = []
+        df = FactorPreprocessor.clean_cols(cols, df)
+
         for col in cols:
+            print(col)
             mean_expr = pl.col(col).mean().over(group_col)
             std_expr = pl.col(col).std().over(group_col)
+            is_degenerate = (
+                    std_expr.is_null()
+                    | std_expr.is_nan()
+                    | (std_expr < epsilon)
+            )
+
             exprs.append(
-                pl.when(std_expr.fill_null(0.0) < epsilon)
+                pl.when(pl.col(col).is_null())
+                .then(None)
+                .when(is_degenerate)
                 .then(0.0)
-                .otherwise((pl.col(factor_col) - mean_expr) / std_expr)
+                .otherwise((pl.col(col) - mean_expr) / std_expr)
                 .alias(col)
             )
 
         return df.with_columns(exprs)
+
+    @staticmethod
+    def clean_cols(cols: list[str], df: pl.DataFrame) -> pl.DataFrame:
+        # 1. 前置净化：将 IEEE 浮点 NaN 与 Inf 转为 Polars 原生 null，防止 mean()/std() 跨截面传染
+        clean_exprs = [
+            pl.when(pl.col(c).is_nan() | pl.col(c).is_infinite())
+            .then(None)
+            .otherwise(pl.col(c))
+            .alias(c)
+            for c in cols
+            if c in df.columns and df.schema[c].is_float()
+        ]
+        if clean_exprs:
+            df = df.with_columns(clean_exprs)
+        return df
 
     @staticmethod
     def _build_neutral_features(
@@ -190,67 +218,72 @@ class FactorPreprocessor:
             industry_col: Optional[str] = 'industry',
             market_cap_col: Optional[str] = 'total_mv',
     ) -> pl.DataFrame:
-        '''
-        截面 OLS 残差中性化
-        回归模型：
-            Factor =  beta_0 + sum(beta_ind * Dummy_ind) + beta_mv * ln(MarketCap) + Residual(Alpha)
-        :param df:
-        :param factor_col:
-        :param group_col:
-        :param id_col:
-        :param industry_col:
-        :param market_cap_col:
-        :return:
-        '''
-        if not industry_col and not market_cap_col:
+        """
+        基于 Frisch-Waugh-Lovell (FWL) 定理的截面行业与市值中性化：
+        1. 若指定 industry_col，先在 [date, industry] 内部做组内去均值（彻底消除全表哑变量奇异矩阵问题）
+        2. 若指定 market_cap_col，再对去均值后的 ln(total_mv) 做截面一元 OLS 回归提取残差
+        """
+        has_ind = bool(industry_col and industry_col in df.columns)
+        has_mv = bool(market_cap_col and market_cap_col in df.columns)
+        if not has_ind and not has_mv:
             return df
+
         cols = FactorPreprocessor._normalize_cols(factor_col)
-        working_df, target_features, features_to_drop = FactorPreprocessor._build_neutral_features(
-            df, industry_col, market_cap_col
-        )
-        if not target_features:
-            return df
+        df = FactorPreprocessor.clean_cols(cols, df)
 
-        # 1. 构造对数市值列
-        # working_df = df
-        # if market_cap_col and market_cap_col in working_df.columns:
-        #     ln_mv_col = '__ln_market_cap'
-        #     working_df = working_df.with_columns(
-        #         pl.col(market_cap_col).clip(1.0).log().alias(ln_mv_col)
-        #     )
-        #     target_features.append(ln_mv_col)
-        #     features_to_drop.append(ln_mv_col)
-        #
-        # # 2. 构造行业哑变量
-        # if industry_col and industry_col in working_df.columns:
-        #     # 使用select的原因是ind_dummies variable后续需要被用到
-        #     ind_dummies = working_df.select(industry_col).to_dummies(drop_first=True)
-        #     dummy_cols = ind_dummies.columns
-        #     target_features.extend(dummy_cols)
-        #     features_to_drop.extend(dummy_cols)
-        #
-        #     # 水平拼接至主表,这个比pandas的concat好记多了
-        #     working_df = pl.concat([working_df, ind_dummies], how='horizontal')
+        working_df = df
+        temp_cols: list[str] = []
 
-        # 3. 核心：调用 polars-ols 的least_squares 表达式提取残差
-        # add_intercept=True 自动加入常数截距项
-        # mode='residuals' 直接返回回归残差项
-        ols_exprs = [
-            pl.col(col)
-            .least_squares.ols(
-                *target_features,
-                mode='residuals',
-                add_intercept=True,
-                null_policy='drop'
+        # 1. 构造对数市值列（并按行业中心化）
+        if has_mv:
+            ln_mv_col = "__ln_market_cap"
+            mv_expr = (
+                pl.when(pl.col(market_cap_col).is_nan() | pl.col(market_cap_col).is_infinite())
+                .then(None)
+                .otherwise(pl.col(market_cap_col))
+                .clip(1.0)
+                .log()
             )
-            .over(group_col)
-            .alias(col)
-            for col in cols
-            ]
+            working_df = working_df.with_columns(mv_expr.alias(ln_mv_col))
+            if has_ind:
+                working_df = working_df.with_columns(
+                    (pl.col(ln_mv_col) - pl.col(ln_mv_col).mean().over([group_col, industry_col])).alias(ln_mv_col)
+                )
+            else:
+                working_df = working_df.with_columns(
+                    (pl.col(ln_mv_col) - pl.col(ln_mv_col).mean().over(group_col)).alias(ln_mv_col)
+                )
+            temp_cols.append(ln_mv_col)
 
-        # 4. 执行回归并清理临时特征列
-        neutralized_df = working_df.with_columns(ols_exprs).drop(features_to_drop)
-        return neutralized_df
+        # 2. 对每个因子先做行业去均值，再对市值残差回归（纯封闭解，零奇异矩阵风险）
+        exprs = []
+        for col in cols:
+            y_expr = pl.col(col)
+            if has_ind:
+                y_expr = y_expr - y_expr.mean().over([group_col, industry_col])
+            else:
+                y_expr = y_expr - y_expr.mean().over(group_col)
+
+            if has_mv:
+                x_expr = pl.col("__ln_market_cap")
+                # 仅在 y 与 x 均非空的有效子集上计算截面斜率 beta = cov(x, y) / var(x)
+                valid = y_expr.is_not_null() & x_expr.is_not_null()
+                y_v = pl.when(valid).then(y_expr).otherwise(None)
+                x_v = pl.when(valid).then(x_expr).otherwise(None)
+
+                cov_xy = (x_v * y_v).mean().over(group_col) - x_v.mean().over(group_col) * y_v.mean().over(group_col)
+                var_x = x_v.var(ddof=0).over(group_col)
+                beta = pl.when(var_x.fill_null(0.0) > 1e-12).then(cov_xy / var_x).otherwise(0.0)
+                resid = y_expr - beta * x_expr
+                exprs.append(resid.alias(col))
+            else:
+                exprs.append(y_expr.alias(col))
+
+        neutralized_df = working_df.with_columns(exprs)
+        if temp_cols:
+            neutralized_df = neutralized_df.drop(temp_cols)
+
+        return FactorPreprocessor.clean_cols(cols, neutralized_df)
 
     # ================== 4. 一键处理流水线 (Pipeline) ==================
     @staticmethod
@@ -325,7 +358,7 @@ class FactorPreprocessor:
 
         # 4. z-score
         processed_df = FactorPreprocessor.standardize_zscore(
-            working_df, factor_col = factor_col, group_col = group_col
+            working_df, factor_col = target_cols, group_col = group_col
         )
 
         return processed_df
