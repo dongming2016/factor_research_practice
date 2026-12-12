@@ -175,5 +175,6 @@ if __name__ == '__main__':
     df = ValuationDataLoader('../../../datas').load(start_date='2016-01-01', meta_file='meta_daily.parquet', fundamental_file='financial_base.parquet')
 
     result = mispricing_gen.generate(df)
+    result.write_parquet('../../../datas/factors/mispricing.parquet')
 
 
