@@ -75,8 +75,14 @@ class CrossSectionalValuationGenerator(BaseValuationGenerator):
 
         return df.with_columns(exprs_to_run)
 
+    # @staticmethod
+    # def save(df: pl.DataFrame, path: str):
+    #     FileUtils.save(df, path)
+
 if __name__ == '__main__':
     from data_loaders.loaders import ValuationDataLoader
     df = ValuationDataLoader('../../../datas').load(start_date='2010-01-01')
     cvg = CrossSectionalValuationGenerator()
     result = cvg.generate(df)
+    result.write_parquet('../../../datas/factors/cross_sectional.parquet')
+    # cvg.save(result, '../../../datas/factors/cross_sectional.parquet')
