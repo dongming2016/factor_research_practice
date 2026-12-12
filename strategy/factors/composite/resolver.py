@@ -40,9 +40,12 @@ class CompositeSpecResolver:
     def get_direct_dependencies(spec: CompositeFactorSpec) -> List[str]:
         '''获取单个配方直接依赖的子因子（保持定义顺序去重）,只相差一级'''
         deps = list(spec.sub_factors)
-        for extra in (spec.anchor_factor, spec.gate_factor):
-            if extra not in deps:
-                deps.append(extra)
+        if spec.mode == 'interaction':
+            if not spec.anchor_factor or not spec.gate_factor:
+                raise ValueError(f"Spec {spec.name} has no anchor or gate factors")
+            for extra in (spec.anchor_factor, spec.gate_factor):
+                if extra not in deps:
+                    deps.append(extra)
         return deps
 
     def _collect_required_names(self, targets: Optional[Sequence[str]] = None) -> Set[str]:
@@ -80,10 +83,10 @@ class CompositeSpecResolver:
             for dep in self.get_direct_dependencies(spec):
                 if dep in active_names:
                     adj[dep].append(name)
-                    in_degree[dep] += 1
+                    in_degree[name] += 1
                 elif dep not in seen_leaves: #
                     seen_leaves.add(dep)
-                    leaf_set.append(name)
+                    leaf_set.append(dep)
 
         # 保持用户原始定义顺序的稳定拓扑排序
         queque = deque([
