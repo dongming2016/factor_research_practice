@@ -153,7 +153,7 @@ if __name__ == '__main__':
     industry_daily_builder = MetaDailyBuilder()
     out_path = industry_daily_builder.build_and_save(
         industry_source='../origin_datas/A_industry.csv',
-        mv_source='../origin_datas/wind_pepb.csv',
+        mv_source='../origin_datas/market_cap.csv',
         start_date=date(2012, 1, 1),
     )
     out_df = pl.read_parquet(out_path)
