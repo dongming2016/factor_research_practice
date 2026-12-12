@@ -105,6 +105,7 @@ class FactorReturnAligner:
             market_data: pl.DataFrame,
             benchmark_data: Optional[pl.DataFrame] = None,
             bench_ret_col: str = 'benchmark_ret',
+            benchmark_code: str = '000922.CSI',
             extra_ret_col: Optional[str] = None,
             require_market_cap: bool = True,
     ) -> pl.DataFrame:
@@ -140,7 +141,7 @@ class FactorReturnAligner:
         # 以因子面板为主表进行left join
         merged_df = factor_df.join(
             mkt_sub,
-            on = mkt_sub.market_cap_col,
+            on = [cfg.date_col, cfg.sec_col],
             how = 'left',
         )
 
@@ -158,12 +159,12 @@ class FactorReturnAligner:
             )
 
         if benchmark_data is not None:
-            benchmark_sorted = benchmark_data.sort(cfg.date_col)
+            benchmark_sorted = benchmark_data.filter(pl.col('benchmark_code') == benchmark_code).sort(cfg.date_col).drop('benchmark_code')
+
             if cfg.execution_mode == 'open_to_open' and cfg.open_col in benchmark_sorted.columns:
                 benchmark_ret_expr = pl.col(cfg.open_col).shift(-2) / pl.col(cfg.open_col).shift(-1) - 1.0
             else:
                 benchmark_ret_expr = pl.col(cfg.close_col).shift(-1) / pl.col(cfg.close_col) - 1.0
-
             merged_df = merged_df.join(
                 benchmark_sorted.select(pl.col(cfg.date_col), benchmark_ret_expr.alias(bench_ret_col)),
                 on = cfg.date_col,
